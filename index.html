@@ -1,0 +1,1983 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Still Rolling</title>
+    <script src="https://cdn.jsdelivr.net/npm/phaser@3.60.0/dist/phaser.min.js"></script>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            background: #1a0e05;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            overflow: hidden;
+        }
+        canvas {
+            display: block;
+            margin: 0 auto;
+        }
+    </style>
+</head>
+<body>
+<script>
+// ============================================================
+// CONSTANTS
+// ============================================================
+const TW_RADIUS = 14;
+const PUSH_SPEED = 800;
+const TW_DRIFT = 80;        // rightward drift (wind)
+const FRICTION = 0.97;
+const PUSH_RANGE = 140;
+const UI_HEIGHT = 90;        // bottom UI bar height
+
+// Character sprites (for visual representation on arrows)
+const CHAR_SPRITES = {
+    woody:    { idle: 'woody_idle',    mini: 'woody_mini',    punch: 'punch_woody'    },
+    jess:     { idle: 'jess_idle',     mini: 'jess_mini',     punch: 'punch_jess'     },
+    felicity: { idle: 'felicity_idle', mini: 'felicity_mini', punch: 'punch_felicity' },
+    django:   { idle: 'django_idle',   mini: 'django_mini',   punch: 'punch_django'   },
+};
+
+// Arrow directions: twDir 0=right, 1=down, 2=left, 3=up
+// Each direction maps to a character and flip state
+const ARROW_DEFS = {
+    right: { twDir: 0, char: 'woody', flip: false, symbol: '\u25B6', color: '#44AA44' },
+    down:  { twDir: 1, char: 'jess',  flip: true,  symbol: '\u25BC', color: '#4488CC' },
+    left:  { twDir: 2, char: 'jess',  flip: true,  symbol: '\u25C0', color: '#CC4444' },
+    up:    { twDir: 3, char: 'woody', flip: false, symbol: '\u25B2', color: '#CC88DD' },
+};
+
+// TMX grid
+const TMX_COLS = 16;
+const TMX_ROWS = 9;
+const TMX_TW = 191;
+const TMX_TH = 210;
+const TMX_W = TMX_COLS * TMX_TW;  // 3056
+const TMX_H = TMX_ROWS * TMX_TH;  // 1890
+
+// Game canvas
+const GW = 1000;
+const GH = 700;
+const PLAY_H = GH;  // map takes full height, UI overlays on top
+
+// Fit TMX map centered in play area, maintaining aspect ratio
+const MAP_SCALE = Math.min(GW / TMX_W, PLAY_H / TMX_H);
+const MAP_W = TMX_W * MAP_SCALE;   // rendered map width
+const MAP_H = TMX_H * MAP_SCALE;   // rendered map height
+const MAP_OX = (GW - MAP_W) / 2;   // offset X to center
+const MAP_OY = (PLAY_H - MAP_H) / 2; // offset Y to center
+
+// Scale from TMX to game (with centering offset)
+const SX = MAP_SCALE;
+const SY = MAP_SCALE;
+
+// Convert TMX coords to game coords
+function tmxToGame(tx, ty) {
+    return { x: tx * SX + MAP_OX, y: ty * SY + MAP_OY };
+}
+// Convert game coords to TMX coords
+function gameToTmx(gx, gy) {
+    return { x: (gx - MAP_OX) / SX, y: (gy - MAP_OY) / SY };
+}
+
+// Default arrow stock per direction (overridden by TMX properties)
+const DEFAULT_DIR_STOCK = { right: 0, left: 0, up: 0, down: 0 };
+
+// Default start/exit
+const DEFAULT_START = { x: 150, y: PLAY_H / 2 };
+const DEFAULT_EXIT = { side: 'right', yMin: PLAY_H * 0.7, yMax: PLAY_H };
+
+// Global volume state (persists across scenes + sessions via localStorage)
+let globalMuted = localStorage.getItem('tw_muted') === 'true';
+let globalVolume = parseFloat(localStorage.getItem('tw_volume')) || 0.5;
+
+// Sound control UI — call from any scene's create()
+// Safe sound play — won't crash if audio missing
+function playSfx(scene, key) {
+    try { if (scene.cache.audio.exists(key)) scene.sound.play(key); } catch(e) {}
+}
+
+function createSoundControl(scene, x, y, depth) {
+    const d = depth || 100;
+
+    // Mute/unmute button
+    const muteBtn = scene.add.text(x, y, globalMuted ? '🔇' : '🔊', {
+        fontSize: '22px',
+    }).setOrigin(0.5).setDepth(d).setInteractive({ cursor: 'pointer' });
+
+    // Volume bar background
+    const barX = x + 22;
+    const barW = 60;
+    const barBg = scene.add.rectangle(barX + barW / 2, y, barW, 8, 0x333333)
+        .setDepth(d);
+
+    // Volume bar fill
+    const barFill = scene.add.rectangle(barX, y, barW * globalVolume, 8, 0xDEB887)
+        .setOrigin(0, 0.5).setDepth(d);
+
+    // Volume bar handle
+    const handle = scene.add.circle(barX + barW * globalVolume, y, 7, 0xFFD700)
+        .setDepth(d).setInteractive({ cursor: 'pointer', draggable: true });
+
+    // Mute toggle
+    muteBtn.on('pointerdown', () => {
+        globalMuted = !globalMuted;
+        muteBtn.setText(globalMuted ? '🔇' : '🔊');
+        scene.sound.mute = globalMuted;
+        localStorage.setItem('tw_muted', globalMuted);
+    });
+
+    // Drag volume handle
+    scene.input.setDraggable(handle);
+    handle.on('drag', (pointer, dragX) => {
+        const clamped = Phaser.Math.Clamp(dragX, barX, barX + barW);
+        handle.x = clamped;
+        globalVolume = (clamped - barX) / barW;
+        barFill.width = barW * globalVolume;
+        scene.sound.volume = globalVolume;
+        localStorage.setItem('tw_volume', globalVolume);
+        if (globalMuted && globalVolume > 0) {
+            globalMuted = false;
+            muteBtn.setText('🔊');
+            scene.sound.mute = false;
+            localStorage.setItem('tw_muted', false);
+        }
+    });
+
+    // Apply current state
+    scene.sound.mute = globalMuted;
+    scene.sound.volume = globalVolume;
+
+    return { muteBtn, barBg, barFill, handle };
+}
+
+// ============================================================
+// LEVELS REGISTRY
+// ============================================================
+const LEVELS = [];
+for (let i = 1; i <= 12; i++) {
+    LEVELS.push({ id: 'niveau' + i, file: 'assets/niveau' + i + '.tmx', name: 'Level ' + i });
+}
+
+// Progression — last unlocked level index (saved in localStorage)
+function getUnlockedLevel() {
+    return parseInt(localStorage.getItem('tw_unlocked') || '0');
+}
+function unlockLevel(index) {
+    const current = getUnlockedLevel();
+    if (index > current) {
+        localStorage.setItem('tw_unlocked', index);
+    }
+}
+
+// ============================================================
+// BOOT SCENE — preload everything
+// ============================================================
+class BootScene extends Phaser.Scene {
+    constructor() { super('Boot'); }
+
+    preload() {
+        // Loading bar
+        this.cameras.main.setBackgroundColor('#1a0e05');
+        const bar = this.add.graphics();
+        const loadTxt = this.add.text(GW / 2, GH / 2 - 30, 'Loading...', {
+            fontSize: '20px', fontFamily: 'Georgia, serif', color: '#C4A672',
+        }).setOrigin(0.5);
+        this.load.on('progress', p => {
+            bar.clear();
+            bar.fillStyle(0x3a2010, 1);
+            bar.fillRect(GW * 0.2 - 2, GH / 2 - 2, GW * 0.6 + 4, 24);
+            bar.fillStyle(0xDEB887, 1);
+            bar.fillRect(GW * 0.2, GH / 2, GW * 0.6 * p, 20);
+        });
+
+        // Tumbleweed
+        this.load.image('tumbleweed', 'assets/decors/rolling-bush.png');
+
+        // Music
+        this.load.audio('theme2', 'assets/musics/theme-2.ogg');
+        this.load.audio('theme7', 'assets/musics/theme-7.ogg');
+
+        // SFX
+        this.load.audio('sfx_menu', 'assets/sounds/no-ammo.ogg');
+        this.load.audio('sfx_win', 'assets/sounds/woosh-1.ogg');
+        this.load.audio('sfx_lose', 'assets/sounds/woosh-3.ogg');
+        this.load.audio('sfx_dialogue', 'assets/sounds/sand-step.ogg');
+        this.load.audio('sfx_punch', 'assets/sounds/impact-1.ogg');
+        this.load.audio('sfx_sheriff', 'assets/sounds/impact-2.ogg');
+
+        // Character assets
+        for (const [name, def] of Object.entries(CHAR_SPRITES)) {
+            this.load.image(def.idle, `assets/characters/${name}_idle.png`);
+            this.load.image(def.mini, `assets/characters/${name}_mini.png`);
+            this.load.spritesheet(def.punch, `assets/characters/${name}_poing.png`, {
+                frameWidth: 382, frameHeight: 420,
+            });
+        }
+
+        // Sheriff run/run_poing spritesheets (8 frames, 382x420 each)
+        for (const name of ['felicity', 'django']) {
+            this.load.spritesheet(name + '_run', `assets/characters/${name}_run.png`, { frameWidth: 382, frameHeight: 420 });
+            this.load.spritesheet(name + '_run_poing', `assets/characters/${name}_run_poing.png`, { frameWidth: 382, frameHeight: 420 });
+        }
+
+        // Map background — loaded outside Phaser (too big for WebGL)
+        if (!this._bgLoading) {
+            this._bgLoading = true;
+            const img = new Image();
+            img.onload = () => { this._bgImg = img; };
+            img.src = 'assets/decors/Map1.png';
+        }
+
+        // Contour objects
+        for (let i = 1; i <= 12; i++) {
+            this.load.image('objet' + i, 'assets/decors/objet' + i + '.png');
+        }
+
+        // Wheat exit zone sprites
+        // Wheat exit zone sprites (156 frames, 39 cols x 4 rows, 80x65 each)
+        this.load.spritesheet('wheat', 'assets/decors/wheat_strip.png', { frameWidth: 80, frameHeight: 65 });
+        this.load.spritesheet('wheat_shadow', 'assets/decors/wheat_shadow_strip.png', { frameWidth: 80, frameHeight: 65 });
+        this.load.spritesheet('teleporteur', 'assets/decors/teleporteur_strip.png', { frameWidth: 80, frameHeight: 65 });
+
+        // Level TMX files
+        LEVELS.forEach(lv => {
+            this.load.text(lv.id, lv.file);
+        });
+    }
+
+    create() {
+        // Create animations — wrapped in try/catch to avoid crash if assets missing
+        try {
+        Object.entries(CHAR_SPRITES).forEach(([name, spr]) => {
+            if (!this.anims.exists(spr.punch + '_anim')) {
+                this.anims.create({
+                    key: spr.punch + '_anim',
+                    frames: this.anims.generateFrameNumbers(spr.punch, { start: 0, end: 4 }),
+                    frameRate: 12,
+                    repeat: 0,
+                });
+            }
+        });
+
+        for (const name of ['felicity', 'django']) {
+            if (!this.anims.exists(name + '_run_anim')) {
+                this.anims.create({
+                    key: name + '_run_anim',
+                    frames: this.anims.generateFrameNumbers(name + '_run', { start: 0, end: 7 }),
+                    frameRate: 12,
+                    repeat: -1,
+                });
+            }
+            if (!this.anims.exists(name + '_run_poing_anim')) {
+                this.anims.create({
+                    key: name + '_run_poing_anim',
+                    frames: this.anims.generateFrameNumbers(name + '_run_poing', { start: 0, end: 7 }),
+                    frameRate: 12,
+                    repeat: 0,
+                });
+            }
+        }
+        } catch(e) { console.warn('Anim creation skipped:', e.message); }
+
+        this.scene.start('Menu');
+    }
+}
+
+// ============================================================
+// MENU SCENE — TW rolling + level select
+// ============================================================
+class MenuScene extends Phaser.Scene {
+    constructor() { super('Menu'); }
+
+    create() {
+        this.cameras.main.setBackgroundColor('#1a0e05');
+
+        // Music — switch to menu theme only if not already playing
+        try {
+            const existingMenu = this.sound.getAll('theme2').find(s => s.isPlaying);
+            if (!existingMenu && this.cache.audio.exists('theme2')) {
+                this.sound.stopAll();
+                this.music = this.sound.add('theme2', { loop: true, volume: 0.5 });
+                this.music.play();
+            }
+        } catch(e) {}
+
+        // Title
+        this.add.text(GW / 2, 100, 'STILL ROLLING', {
+            fontSize: '62px', fontFamily: 'Georgia, serif', color: '#DEB887',
+            stroke: '#000', strokeThickness: 6,
+        }).setOrigin(0.5);
+
+        // Scene: Woody (left) and Jess (right) punching TW back and forth
+        const sceneY = 300;
+        const woodyX = 200;
+        const jessX = 800;
+
+        // Woody and Jess idle sprites
+        this.woodyIdle = this.add.image(woodyX, sceneY, 'woody_idle').setScale(0.25);
+        this.jessIdle = this.add.image(jessX, sceneY, 'jess_idle').setScale(0.25).setFlipX(true);
+
+        // TW bouncing between them
+        this.tw = this.add.image(GW / 2, sceneY, 'tumbleweed').setScale(2);
+        this.twDir = 1; // 1 = going right, -1 = going left
+        this.twSpeed = 200;
+        this.woodyX = woodyX + 60;
+        this.jessX = jessX - 60;
+        this.sceneY = sceneY;
+
+        // Menu options
+        this.selectedIndex = 0;
+        this.menuItems = [];
+
+        const options = [
+            { label: 'Select a level', action: () => this.scene.start('LevelSelect') },
+            { label: 'Quit', action: () => { this.add.text(GW / 2, GH / 2, 'Thanks for playing!', { fontSize: '28px', fontFamily: 'Georgia, serif', color: '#DEB887' }).setOrigin(0.5).setDepth(100); } },
+        ];
+
+        const startY = 470;
+        options.forEach((opt, i) => {
+            const txt = this.add.text(GW / 2, startY + i * 50, opt.label, {
+                fontSize: '28px', fontFamily: 'Georgia, serif',
+                color: i === 0 ? '#FFD700' : '#888',
+                stroke: '#000', strokeThickness: 3,
+            }).setOrigin(0.5).setInteractive({ cursor: 'pointer' });
+
+            txt.on('pointerdown', () => { playSfx(this, 'sfx_menu'); opt.action(); });
+            txt.on('pointerover', () => { this.selectedIndex = i; this.updateMenu(); });
+
+            this.menuItems.push({ txt, action: opt.action });
+        });
+
+        // Cursor
+        this.cursor = this.add.text(GW / 2 - 140, startY, '\u25B6', {
+            fontSize: '22px', color: '#FFD700', stroke: '#000', strokeThickness: 2,
+        }).setOrigin(0.5);
+
+        this.add.text(GW / 2, GH - 35, 'Up/Down to select \u2014 Enter to confirm', {
+            fontSize: '13px', fontFamily: 'Georgia, serif', color: '#555',
+        }).setOrigin(0.5);
+
+        createSoundControl(this, GW - 80, 35, 100);
+
+        // Keyboard
+        this.input.keyboard.on('keydown-UP', () => this.moveMenu(-1));
+        this.input.keyboard.on('keydown-DOWN', () => this.moveMenu(1));
+        this.input.keyboard.on('keydown-ENTER', () => { playSfx(this, 'sfx_menu'); this.menuItems[this.selectedIndex].action(); });
+        this.input.keyboard.on('keydown-SPACE', () => { playSfx(this, 'sfx_menu'); this.menuItems[this.selectedIndex].action(); });
+        this.input.keyboard.addCapture(['UP', 'DOWN', 'SPACE']);
+    }
+
+    moveMenu(delta) {
+        const prev = this.selectedIndex;
+        this.selectedIndex = Phaser.Math.Clamp(this.selectedIndex + delta, 0, this.menuItems.length - 1);
+        if (this.selectedIndex !== prev) playSfx(this, 'sfx_menu');
+        this.updateMenu();
+    }
+
+    updateMenu() {
+        this.menuItems.forEach((item, i) => {
+            item.txt.setColor(i === this.selectedIndex ? '#FFD700' : '#888');
+        });
+        this.cursor.y = 470 + this.selectedIndex * 50;
+    }
+
+    update(time, delta) {
+        if (!this.tw) return;
+        const dt = delta / 1000;
+
+        // Rotate TW
+        this.tw.rotation += this.twDir * 8 * dt;
+
+        // Move TW
+        this.tw.x += this.twDir * this.twSpeed * dt;
+
+        // Hit Jess (right side)
+        if (this.tw.x >= this.jessX && this.twDir === 1) {
+            this.twDir = -1;
+            this.twSpeed = 180 + Math.random() * 80;
+            this.tweens.add({ targets: this.jessIdle, x: this.jessIdle.x - 15, duration: 60, yoyo: true });
+        }
+
+        // Hit Woody (left side)
+        if (this.tw.x <= this.woodyX && this.twDir === -1) {
+            this.twDir = 1;
+            this.twSpeed = 180 + Math.random() * 80;
+            this.tweens.add({ targets: this.woodyIdle, x: this.woodyIdle.x + 15, duration: 60, yoyo: true });
+        }
+    }
+}
+
+// ============================================================
+// LEVEL SELECT SCENE
+// ============================================================
+class LevelSelectScene extends Phaser.Scene {
+    constructor() { super('LevelSelect'); }
+
+    create() {
+        this.cameras.main.setBackgroundColor('#1a0e05');
+
+        this.add.text(GW / 2, 50, 'SELECT A LEVEL', {
+            fontSize: '36px', fontFamily: 'Georgia, serif', color: '#DEB887',
+            stroke: '#000', strokeThickness: 4,
+        }).setOrigin(0.5);
+
+        this.unlockedIndex = getUnlockedLevel();
+        this.selectedIndex = 0;
+        this.cards = [];
+
+        // Grid layout: 3 rows x 5 columns
+        const cols = 4;
+        const cardW = 150, cardH = 110, gapX = 20, gapY = 20;
+        const totalW = cols * cardW + (cols - 1) * gapX;
+        const baseX = (GW - totalW) / 2 + cardW / 2;
+        const baseY = 150;
+
+        LEVELS.forEach((lv, i) => {
+            const locked = i > this.unlockedIndex;
+            const col = i % cols;
+            const row = Math.floor(i / cols);
+            const cx = baseX + col * (cardW + gapX);
+            const cy = baseY + row * (cardH + gapY);
+
+            // Card background
+            const bg = this.add.rectangle(cx, cy, cardW, cardH, locked ? 0x222222 : 0x3a2a10)
+                .setStrokeStyle(2, locked ? 0x444444 : 0xDEB887);
+
+            // Mini preview: parse TMX blockedGrid and draw it
+            const tmxText = this.cache.text.get(lv.id);
+            if (tmxText) {
+                const mini = this.buildMiniPreview(tmxText, cx, cy, cardW - 16, cardH - 30, locked);
+            }
+
+            // Level name
+            const label = this.add.text(cx, cy + cardH / 2 - 10, lv.name, {
+                fontSize: '14px', fontFamily: 'Georgia, serif',
+                color: locked ? '#555' : '#DEB887',
+            }).setOrigin(0.5);
+
+            // Lock icon
+            if (locked) {
+                // Darken overlay
+                this.add.rectangle(cx, cy, cardW, cardH, 0x000000, 0.4);
+                // Lock icon drawn with graphics
+                const lk = this.add.graphics();
+                lk.fillStyle(0x998844, 1);
+                lk.fillRoundedRect(cx - 10, cy - 4, 20, 16, 3);
+                lk.lineStyle(3, 0x998844, 1);
+                lk.strokeCircle(cx, cy - 10, 8);
+                lk.fillStyle(0x222222, 1);
+                lk.fillCircle(cx, cy + 2, 3);
+            }
+
+            // Selection border (hidden by default)
+            const sel = this.add.rectangle(cx, cy, cardW + 6, cardH + 6)
+                .setStrokeStyle(3, 0xFFD700).setFillStyle(0, 0);
+            sel.setVisible(i === 0);
+
+            // Click
+            if (!locked) {
+                bg.setInteractive({ cursor: 'pointer' });
+                bg.on('pointerdown', () => {
+                    this.selectedIndex = i;
+                    this.updateSelection();
+                    this.launchLevel();
+                });
+                bg.on('pointerover', () => {
+                    this.selectedIndex = i;
+                    this.updateSelection();
+                });
+            }
+
+            this.cards.push({ bg, sel, locked, cx, cy });
+        });
+
+        // Back button
+        const back = this.add.text(GW / 2, GH - 80, '[ Back ]', {
+            fontSize: '22px', fontFamily: 'Georgia, serif', color: '#888',
+            stroke: '#000', strokeThickness: 2,
+        }).setOrigin(0.5).setInteractive({ cursor: 'pointer' });
+        back.on('pointerdown', () => { playSfx(this, 'sfx_menu'); this.scene.start('Menu'); });
+
+        this.add.text(GW / 2, GH - 35, 'Left/Right to select \u2014 Enter to play \u2014 Esc to go back', {
+            fontSize: '13px', fontFamily: 'Georgia, serif', color: '#555',
+        }).setOrigin(0.5);
+
+        createSoundControl(this, GW - 80, 35, 100);
+
+        // Keyboard
+        this.input.keyboard.on('keydown-LEFT', () => this.moveSelection(-1));
+        this.input.keyboard.on('keydown-RIGHT', () => this.moveSelection(1));
+        this.input.keyboard.on('keydown-UP', () => this.moveSelection(-4));
+        this.input.keyboard.on('keydown-DOWN', () => this.moveSelection(4));
+        this.input.keyboard.on('keydown-ENTER', () => this.launchLevel());
+        this.input.keyboard.on('keydown-SPACE', () => this.launchLevel());
+        this.input.keyboard.on('keydown-ESC', () => { playSfx(this, 'sfx_menu'); this.scene.start('Menu'); });
+
+        // Prevent arrow keys from scrolling the page
+        this.input.keyboard.addCapture(['LEFT', 'RIGHT', 'UP', 'DOWN', 'SPACE']);
+    }
+
+    buildMiniPreview(tmxText, cx, cy, w, h, locked) {
+        const xml = new DOMParser().parseFromString(tmxText, 'text/xml');
+        const map = xml.querySelector('map');
+        const cols = +map.getAttribute('width');
+        const rows = +map.getAttribute('height');
+        const tw = +map.getAttribute('tilewidth');
+        const th = +map.getAttribute('tileheight');
+
+        // Collect wall rects
+        const wallRects = [];
+        const parseRects = (layerName) => {
+            const layer = xml.querySelector(`objectgroup[name="${layerName}"]`);
+            if (!layer) return;
+            layer.querySelectorAll('object').forEach(obj => {
+                if (obj.getAttribute('gid')) return;
+                const ox = +obj.getAttribute('x'), oy = +obj.getAttribute('y');
+                const ow = +(obj.getAttribute('width') || 0), oh = +(obj.getAttribute('height') || 0);
+                if (ow > 0 && oh > 0) wallRects.push({ x: ox, y: oy, w: ow, h: oh });
+            });
+        };
+        parseRects('Contour');
+        parseRects('Murs');
+
+        // Collect hay rects
+        const hayRects = [];
+        const foinsLayer = xml.querySelector('objectgroup[name="Foins"]');
+        if (foinsLayer) {
+            foinsLayer.querySelectorAll('object').forEach(obj => {
+                const ox2 = +obj.getAttribute('x'), oy2 = +obj.getAttribute('y');
+                const ow2 = +(obj.getAttribute('width') || 0), oh2 = +(obj.getAttribute('height') || 0);
+                if (ow2 > 0 && oh2 > 0) hayRects.push({ x: ox2, y: oy2, w: ow2, h: oh2 });
+            });
+        }
+
+        // Collect teleporter positions
+        const tpTiles = new Set();
+        const tpLayer = xml.querySelector('objectgroup[name="Teleporteurs"]');
+        if (tpLayer) {
+            tpLayer.querySelectorAll('object').forEach(obj => {
+                const ox2 = +obj.getAttribute('x'), oy2 = +obj.getAttribute('y');
+                tpTiles.add(Math.floor(oy2 / th) + ',' + Math.floor(ox2 / tw));
+            });
+        }
+
+        // Build grid
+        const cellW = w / cols, cellH = (h - 20) / rows;
+        const ox = cx - w / 2, oy = cy - h / 2;
+        const g = this.add.graphics();
+
+        for (let r = 0; r < rows; r++) {
+            for (let c = 0; c < cols; c++) {
+                const tcx = c * tw + tw / 2, tcy = r * th + th / 2;
+                const isEdge = r === 0 || r === rows - 1 || c === 0 || c === cols - 1;
+                let blocked = isEdge;
+                if (!blocked) {
+                    for (const wr of wallRects) {
+                        if (tcx >= wr.x && tcx <= wr.x + wr.w && tcy >= wr.y && tcy <= wr.y + wr.h) {
+                            blocked = true; break;
+                        }
+                    }
+                }
+
+                // Check hay
+                let isHay = false;
+                if (!blocked) {
+                    for (const hr of hayRects) {
+                        if (tcx >= hr.x && tcx <= hr.x + hr.w && tcy >= hr.y && tcy <= hr.y + hr.h) {
+                            isHay = true; break;
+                        }
+                    }
+                }
+
+                // Check teleporter
+                const isTp = tpTiles.has(r + ',' + c);
+
+                let color;
+                if (locked) {
+                    color = blocked ? 0x333333 : 0x2a2a2a;
+                } else if (blocked) {
+                    color = 0x6B4226;
+                } else if (isHay) {
+                    color = 0xB8860B; // dark golden
+                } else if (isTp) {
+                    color = 0x6688CC; // blue-ish
+                } else {
+                    color = 0xC9A96E;
+                }
+
+                g.fillStyle(color, 1);
+                g.fillRect(ox + c * cellW, oy + r * cellH, cellW - 0.5, cellH - 0.5);
+            }
+        }
+        return g;
+    }
+
+    moveSelection(delta) {
+        const prev = this.selectedIndex;
+        this.selectedIndex = Phaser.Math.Clamp(this.selectedIndex + delta, 0, Math.min(this.unlockedIndex, LEVELS.length - 1));
+        if (this.selectedIndex !== prev) playSfx(this, 'sfx_menu');
+        this.updateSelection();
+    }
+
+    updateSelection() {
+        this.cards.forEach((card, i) => card.sel.setVisible(i === this.selectedIndex));
+    }
+
+    launchLevel() {
+        if (this.selectedIndex > this.unlockedIndex) return;
+        playSfx(this, 'sfx_menu');
+        const lv = LEVELS[this.selectedIndex];
+        this.scene.start('Game', { levelId: lv.id, levelIndex: this.selectedIndex });
+    }
+}
+
+// ============================================================
+// GAME SCENE
+// ============================================================
+class GameScene extends Phaser.Scene {
+    constructor() { super('Game'); }
+
+    create(data) {
+        // Level ID and index passed from menu
+        this.levelId = (data && data.levelId) || 'niveau1';
+        this.levelIndex = (data && data.levelIndex !== undefined) ? data.levelIndex : 0;
+
+        // Music — switch to game theme only if not already playing
+        try {
+            const existingGame = this.sound.getAll('theme7').find(s => s.isPlaying);
+            if (!existingGame && this.cache.audio.exists('theme7')) {
+                this.sound.stopAll();
+                this.gameMusic = this.sound.add('theme7', { loop: true, volume: 0.5 });
+                this.gameMusic.play();
+            }
+        } catch(e) {}
+
+        // State
+        this.phase = 'placement';
+        this.placedChars = [];
+        this.selectedDir = null;
+        this.ghostSprite = null;
+        this.won = false;
+        this.twVelX = 0;
+        this.twVelY = 0;
+        this.spritesheetsReady = false;
+
+        this.tmxDirStock = { ...DEFAULT_DIR_STOCK };
+        try {
+            this.processSpritesheets();
+            this.drawBackground();
+            this.renderTMXContour();
+            this.createTumbleweed();
+            this.createUI();
+            this.setupPlacementInput();
+            createSoundControl(this, GW - 80, 35, 60);
+
+            // Show start dialogue if defined in TMX
+            if (this.dialogueStart) {
+                this.showDialogue(this.dialogueStart);
+            }
+        } catch(e) {
+            console.error('GAME SCENE ERROR:', e.message, e.stack);
+        }
+    }
+
+    // ----------------------------------------------------------
+    // Tumbleweed (always visible)
+    // ----------------------------------------------------------
+    // Helper: get pixel center of a tile
+    tilePos(col, row) {
+        return tmxToGame(col * TMX_TW + TMX_TW / 2, row * TMX_TH + TMX_TH / 2);
+    }
+
+    createTumbleweed() {
+        const pos = this.tilePos(this.startCol, this.startRow);
+        const startX = pos.x;
+        const startY = pos.y;
+        this.tw = this.add.image(startX, startY, 'tumbleweed').setScale(1.1).setDepth(5);
+        this.twShadow = this.add.ellipse(startX, startY + 14, 20, 5, 0x000000, 0.25).setDepth(4);
+    }
+
+    // ----------------------------------------------------------
+    // Spritesheet processing
+    // ----------------------------------------------------------
+    processSpritesheets() {
+        try {
+            // Looping punch anims for placed characters in-game
+            Object.entries(CHAR_SPRITES).forEach(([name, spr]) => {
+                const key = spr.punch + '_loop';
+                if (!this.anims.exists(key)) {
+                    this.anims.create({
+                        key,
+                        frames: this.anims.generateFrameNumbers(spr.punch, { start: 0, end: 4 }),
+                        frameRate: 12,
+                        repeat: -1,
+                    });
+                }
+            });
+
+            // Wheat field animation
+            if (!this.anims.exists('teleporteur_anim')) {
+                this.anims.create({
+                    key: 'teleporteur_anim',
+                    frames: this.anims.generateFrameNumbers('teleporteur', { start: 0, end: 149 }),
+                    frameRate: 16,
+                    repeat: -1,
+                });
+            }
+
+            if (!this.anims.exists('wheat_anim')) {
+                this.anims.create({
+                    key: 'wheat_anim',
+                    frames: this.anims.generateFrameNumbers('wheat', { start: 0, end: 149 }),
+                    frameRate: 16,
+                    repeat: -1,
+                });
+            }
+            if (!this.anims.exists('wheat_shadow_anim')) {
+                this.anims.create({
+                    key: 'wheat_shadow_anim',
+                    frames: this.anims.generateFrameNumbers('wheat_shadow', { start: 0, end: 149 }),
+                    frameRate: 16,
+                    repeat: -1,
+                });
+            }
+            this.spritesheetsReady = true;
+        } catch (e) {
+            console.warn('Animation creation failed', e);
+            this.spritesheetsReady = false;
+        }
+    }
+
+    // ----------------------------------------------------------
+    // Background
+    // ----------------------------------------------------------
+    drawBackground() {
+        // Get the pre-loaded bg image from TitleScene
+        const bootScene = this.scene.get('Boot');
+        const srcImg = bootScene ? bootScene._bgImg : null;
+
+        if (srcImg && !this.textures.exists('level_bg_crop')) {
+            // Crop center of Map1 and scale to fill entire game canvas
+            const off = document.createElement('canvas');
+            off.width = GW;
+            off.height = GH;
+            // Crop source to match game aspect ratio
+            const gameRatio = GW / GH;
+            const srcRatio = srcImg.width / srcImg.height;
+            let cw, ch, cx, cy;
+            if (srcRatio > gameRatio) {
+                ch = srcImg.height * 0.5;
+                cw = ch * gameRatio;
+            } else {
+                cw = srcImg.width * 0.5;
+                ch = cw / gameRatio;
+            }
+            cx = (srcImg.width - cw) / 2;
+            cy = (srcImg.height - ch) / 2;
+            off.getContext('2d').drawImage(srcImg, cx, cy, cw, ch, 0, 0, GW, GH);
+            this.textures.addCanvas('level_bg_crop', off);
+        }
+
+        if (this.textures.exists('level_bg_crop')) {
+            this.add.image(GW / 2, GH / 2, 'level_bg_crop')
+                .setDisplaySize(GW, GH).setDepth(0);
+        }
+        // Always draw a sand-colored rect behind everything as safety
+        this.add.rectangle(GW / 2, GH / 2, GW + 20, GH + 20, 0xc9a04b)
+            .setDepth(-1);
+
+        // Tile grid overlay
+        const g = this.add.graphics().setDepth(1);
+        const tileW = TMX_TW * SX;
+        const tileH = TMX_TH * SY;
+
+        // Grid lines only inside playable area (skip border tiles)
+        const x1 = MAP_OX + tileW;       // left edge of col 1
+        const x2 = MAP_OX + (TMX_COLS - 1) * tileW; // right edge of last playable col
+        const y1 = MAP_OY + tileH;       // top edge of row 1
+        const y2 = MAP_OY + (TMX_ROWS - 1) * tileH; // bottom edge of last playable row
+
+        g.lineStyle(1, 0x000000, 0.06);
+        for (let col = 2; col < TMX_COLS - 1; col++) {
+            const x = MAP_OX + col * tileW;
+            g.beginPath();
+            g.moveTo(x, y1);
+            g.lineTo(x, y2);
+            g.strokePath();
+        }
+        for (let row = 2; row < TMX_ROWS - 1; row++) {
+            const y = MAP_OY + row * tileH;
+            g.beginPath();
+            g.moveTo(x1, y);
+            g.lineTo(x2, y);
+            g.strokePath();
+        }
+    }
+
+    // ----------------------------------------------------------
+    // TMX Contour
+    // ----------------------------------------------------------
+    renderTMXContour() {
+        const tmxText = this.cache.text.get(this.levelId);
+        if (!tmxText) return;
+        const xml = new DOMParser().parseFromString(tmxText, 'text/xml');
+
+        // Read stock from map properties
+        const props = xml.querySelector('map > properties');
+        if (props) {
+            props.querySelectorAll('property').forEach(prop => {
+                const pName = prop.getAttribute('name');
+                const pVal = +prop.getAttribute('value');
+                if (pName === 'stock_right') this.tmxDirStock.right = pVal;
+                if (pName === 'stock_left') this.tmxDirStock.left = pVal;
+                if (pName === 'stock_up') this.tmxDirStock.up = pVal;
+                if (pName === 'stock_down') this.tmxDirStock.down = pVal;
+                if (pName === 'dialogue_start') {
+                    this.dialogueStart = prop.getAttribute('value');
+                }
+            });
+        }
+
+        // Build gid → image key map from tilesets
+        const gidMap = {};
+        xml.querySelectorAll('tileset').forEach(ts => {
+            const fgid = +ts.getAttribute('firstgid');
+            const name = ts.getAttribute('name');
+            if (/^objet\d+$/.test(name)) gidMap[fgid] = name;
+        });
+
+        // Parse Indicateurs layer (depart / sortie points + image objects)
+        const indicateurs = xml.querySelector('objectgroup[name="Indicateurs"]');
+        if (indicateurs) {
+            indicateurs.querySelectorAll('object').forEach(obj => {
+                const name = obj.getAttribute('name');
+                const gid = obj.getAttribute('gid');
+                const ox = +obj.getAttribute('x');
+                const oy = +obj.getAttribute('y');
+                const ow = +(obj.getAttribute('width') || 0);
+                const oh = +(obj.getAttribute('height') || 0);
+
+                if (name === 'depart') {
+                    this.startCol = Math.floor(ox / TMX_TW);
+                    this.startRow = Math.floor(oy / TMX_TH);
+                } else if (name === 'sortie') {
+                    // Mark all tiles covered by the sortie zone as exit tiles
+                    this.exitTiles = new Set();
+                    const c1 = Math.floor(ox / TMX_TW);
+                    const r1 = Math.floor(oy / TMX_TH);
+                    const c2 = Math.floor((ox + ow) / TMX_TW);
+                    const r2 = Math.floor((oy + oh) / TMX_TH);
+                    for (let r = r1; r <= r2; r++) {
+                        for (let c = c1; c <= c2; c++) {
+                            this.exitTiles.add(r + ',' + c);
+                            // Place wheat sprites (skip on last level)
+                            if (this.levelIndex < LEVELS.length - 1) {
+                                const p = this.tilePos(c, r);
+                                const shadow = this.add.sprite(p.x, p.y + 1, 'wheat_shadow', 0)
+                                    .setDepth(3);
+                                shadow.play('wheat_shadow_anim');
+                                const wheat = this.add.sprite(p.x, p.y, 'wheat', 0)
+                                    .setDepth(12);
+                                wheat.play('wheat_anim');
+                            }
+                        }
+                    }
+                } else if (gid) {
+                    // Image object (e.g. objet9 sortie visual)
+                    const key = gidMap[+gid];
+                    if (key && this.textures.exists(key)) {
+                        const p = tmxToGame(ox, oy - oh);
+                        const img = this.add.image(0, 0, key);
+                        img.setOrigin(0, 0);
+                        img.setPosition(p.x, p.y);
+                        img.setDisplaySize(ow * SX, oh * SY);
+                        img.setDepth(2);
+                    }
+                }
+            });
+        }
+
+        // Parse Contour layer (visual walls)
+
+        const contour = xml.querySelector('objectgroup[name="Contour"]');
+        if (!contour) return;
+
+        // Collect wall rectangles (TMX coords) for blocked grid
+        const wallRects = [];
+
+        contour.querySelectorAll('object').forEach(obj => {
+            const gid = obj.getAttribute('gid');
+            const ox = +obj.getAttribute('x');
+            const oy = +obj.getAttribute('y');
+            const ow = +(obj.getAttribute('width') || 0);
+            const oh = +(obj.getAttribute('height') || 0);
+
+            if (gid) {
+                // Image object (visual)
+                const key = gidMap[+gid];
+                if (key && this.textures.exists(key)) {
+                    const img = this.add.image(0, 0, key);
+                    img.setOrigin(0, 0);
+                    const p = tmxToGame(ox, oy - oh);
+                    img.setPosition(p.x, p.y);
+                    img.setDisplaySize(ow * SX, oh * SY);
+                    img.setDepth(2);
+                }
+            } else if (ow > 0 && oh > 0) {
+                wallRects.push({ x: ox, y: oy, w: ow, h: oh });
+            }
+        });
+
+        // Also parse Murs layer
+        const murs = xml.querySelector('objectgroup[name="Murs"]');
+        if (murs) {
+            murs.querySelectorAll('object').forEach(obj => {
+                const ox = +obj.getAttribute('x');
+                const oy = +obj.getAttribute('y');
+                const ow = +(obj.getAttribute('width') || 0);
+                const oh = +(obj.getAttribute('height') || 0);
+                if (ow > 0 && oh > 0) {
+                    wallRects.push({ x: ox, y: oy, w: ow, h: oh });
+                }
+            });
+        }
+
+        // Build blocked tile grid: blockedGrid[row][col] = true if tile is blocked
+        this.blockedGrid = [];
+        for (let row = 0; row < TMX_ROWS; row++) {
+            this.blockedGrid[row] = [];
+            for (let col = 0; col < TMX_COLS; col++) {
+                // Edges of the map are blocked (unless it's an exit tile)
+                const isEdge = row === 0 || row === TMX_ROWS - 1 || col === 0 || col === TMX_COLS - 1;
+                const isExit = this.exitTiles && this.exitTiles.has(row + ',' + col);
+                if (isEdge && !isExit) {
+                    this.blockedGrid[row][col] = true;
+                    continue;
+                }
+                // Check if tile center is inside any wall rect
+                const tcx = col * TMX_TW + TMX_TW / 2;
+                const tcy = row * TMX_TH + TMX_TH / 2;
+                let blocked = false;
+                for (const wr of wallRects) {
+                    if (tcx >= wr.x && tcx <= wr.x + wr.w &&
+                        tcy >= wr.y && tcy <= wr.y + wr.h) {
+                        blocked = true;
+                        break;
+                    }
+                }
+                this.blockedGrid[row][col] = blocked;
+            }
+        }
+
+        // Parse Foins layer → hazard tiles (TW loses)
+        this.hayTiles = new Set();
+        const foins = xml.querySelector('objectgroup[name="Foins"]');
+        if (foins) {
+            foins.querySelectorAll('object').forEach(obj => {
+                const ox = +obj.getAttribute('x');
+                const oy = +obj.getAttribute('y');
+                const ow = +(obj.getAttribute('width') || 0);
+                const oh = +(obj.getAttribute('height') || 0);
+                // Mark all tiles covered by the rectangle
+                const c1 = Math.floor(ox / TMX_TW);
+                const r1 = Math.floor(oy / TMX_TH);
+                const c2 = Math.floor((ox + ow - 1) / TMX_TW);
+                const r2 = Math.floor((oy + oh - 1) / TMX_TH);
+                for (let r = r1; r <= r2; r++) {
+                    for (let c = c1; c <= c2; c++) {
+                        this.hayTiles.add(r + ',' + c);
+                    }
+                }
+            });
+        }
+
+        // Parse Teleporteurs layer → pairs linked by same name
+        this.teleporters = {}; // key "row,col" → { destCol, destRow }
+        const tpLayer = xml.querySelector('objectgroup[name="Teleporteurs"]');
+        if (tpLayer) {
+            const pairs = {}; // name → [tile1, tile2]
+            tpLayer.querySelectorAll('object').forEach(obj => {
+                const name = obj.getAttribute('name') || 'default';
+                const ox = +obj.getAttribute('x');
+                const oy = +obj.getAttribute('y');
+                const col = Math.floor(ox / TMX_TW);
+                const row = Math.floor(oy / TMX_TH);
+                if (!pairs[name]) pairs[name] = [];
+                pairs[name].push({ col, row });
+            });
+            // Link pairs: A→B and B→A, and place animated sprites
+            Object.values(pairs).forEach(tiles => {
+                if (tiles.length >= 2) {
+                    const a = tiles[0], b = tiles[1];
+                    this.teleporters[a.row + ',' + a.col] = { destCol: b.col, destRow: b.row };
+                    this.teleporters[b.row + ',' + b.col] = { destCol: a.col, destRow: a.row };
+                    // Animated teleporter sprites
+                    [a, b].forEach(t => {
+                        const p = this.tilePos(t.col, t.row);
+                        const spr = this.add.sprite(p.x, p.y, 'teleporteur', 0)
+                            .setDepth(3);
+                        spr.play('teleporteur_anim');
+                    });
+                }
+            });
+        }
+
+        // Parse Sherifs layer → patrolling enemies
+        this.sherifDefs = [];
+        this.sherifIdleSprites = [];
+        const sherifLayer = xml.querySelector('objectgroup[name="Sherifs"]');
+        if (sherifLayer) {
+            let idx = 0;
+            sherifLayer.querySelectorAll('object').forEach(obj => {
+                const ox = +obj.getAttribute('x');
+                const oy = +obj.getAttribute('y');
+                const col = Math.floor(ox / TMX_TW);
+                const row = Math.floor(oy / TMX_TH);
+                const charName = idx % 2 === 0 ? 'felicity' : 'django';
+                this.sherifDefs.push({ col, row, charName });
+                // Show idle sprite during placement
+                const p = this.tilePos(col, row);
+                const idle = this.add.image(p.x, p.y, CHAR_SPRITES[charName].idle)
+                    .setScale(0.16).setDepth(10);
+                this.sherifIdleSprites.push(idle);
+                idx++;
+            });
+        }
+    }
+
+    // ----------------------------------------------------------
+    // UI Bar (bottom)
+    // ----------------------------------------------------------
+    createUI() {
+        // UI background
+        this.uiBg = this.add.rectangle(GW / 2, GH - UI_HEIGHT / 2, GW, UI_HEIGHT, 0x000000, 0.35)
+            .setDepth(50);
+
+        // Per-direction stock
+        this.dirStock = { ...this.tmxDirStock };
+        this.selectedDir = null;
+
+        // Arrow buttons — only show dirs with stock > 0
+        this.arrowBtns = {};
+        let btnX = 50;
+        const dirs = ['right', 'down', 'left', 'up'];
+        dirs.forEach(dirName => {
+            if (this.dirStock[dirName] <= 0) return;
+
+            const def = ARROW_DEFS[dirName];
+            const btn = this.add.text(btnX, GH - UI_HEIGHT / 2 - 8, def.symbol, {
+                fontSize: '30px', color: def.color,
+                stroke: '#000', strokeThickness: 3,
+            }).setOrigin(0.5).setDepth(51).setInteractive({ cursor: 'pointer' });
+
+            const stockTxt = this.add.text(btnX, GH - UI_HEIGHT / 2 + 22, 'x' + this.dirStock[dirName], {
+                fontSize: '14px', fontFamily: 'Georgia, serif', color: '#FFD700',
+                stroke: '#000', strokeThickness: 2,
+            }).setOrigin(0.5).setDepth(51);
+
+            const highlight = this.add.circle(btnX, GH - UI_HEIGHT / 2, 25, 0xFFD700, 0)
+                .setDepth(50);
+
+            btn.on('pointerdown', () => this.selectDirection(dirName));
+
+            this.arrowBtns[dirName] = { btn, stockTxt, highlight };
+            btnX += 65;
+        });
+
+        // Clear placement button
+        this.clearBtn = this.add.text(GW - 190, GH - UI_HEIGHT / 2, 'CLEAR', {
+            fontSize: '20px', fontFamily: 'Georgia, serif', color: '#FFF',
+            backgroundColor: '#555', padding: { x: 10, y: 6 },
+            stroke: '#000', strokeThickness: 2,
+        }).setOrigin(0.5).setDepth(51).setInteractive({ cursor: 'pointer' });
+
+        this.clearBtn.on('pointerdown', () => this.clearPlacement());
+        this.clearBtn.on('pointerover', () => this.clearBtn.setStyle({ backgroundColor: '#777' }));
+        this.clearBtn.on('pointerout', () => this.clearBtn.setStyle({ backgroundColor: '#555' }));
+
+        // GO button
+        this.goBtn = this.add.text(GW - 80, GH - UI_HEIGHT / 2, 'GO!', {
+            fontSize: '32px', fontFamily: 'Georgia, serif', color: '#FFF',
+            backgroundColor: '#e94560', padding: { x: 20, y: 8 },
+            stroke: '#000', strokeThickness: 2,
+        }).setOrigin(0.5).setDepth(51).setInteractive({ cursor: 'pointer' });
+
+        this.goBtn.on('pointerdown', () => this.startSimulation());
+        this.goBtn.on('pointerover', () => this.goBtn.setStyle({ backgroundColor: '#c73850' }));
+        this.goBtn.on('pointerout', () => this.goBtn.setStyle({ backgroundColor: '#e94560' }));
+
+        // Reset button (hidden during placement)
+        this.resetBtn = this.add.text(GW - 100, GH - UI_HEIGHT / 2, 'RESET', {
+            fontSize: '22px', fontFamily: 'Georgia, serif', color: '#FFF',
+            backgroundColor: '#334499', padding: { x: 14, y: 6 },
+            stroke: '#000', strokeThickness: 2,
+        }).setOrigin(0.5).setDepth(51).setInteractive({ cursor: 'pointer' }).setVisible(false);
+
+        this.resetBtn.on('pointerdown', () => this.resetToPlacement());
+
+        // Info text
+        this.levelLabel = this.add.text(GW / 2, GH - UI_HEIGHT / 2, 'Level ' + (this.levelIndex + 1), {
+            fontSize: '18px', fontFamily: 'Georgia, serif', color: '#DEB887',
+            stroke: '#000', strokeThickness: 2,
+        }).setOrigin(0.5).setDepth(51);
+
+        this.infoText = { setVisible: () => {}, setText: () => {} }; // dummy
+    }
+
+    selectDirection(dirName) {
+        if (this.phase !== 'placement') return;
+        if (this.dirStock[dirName] <= 0) return;
+
+        // Toggle off
+        if (this.selectedDir === dirName) {
+            this.selectedDir = null;
+            this.destroyGhost();
+            Object.values(this.arrowBtns).forEach(b => b.highlight.fillAlpha = 0);
+            return;
+        }
+
+        this.selectedDir = dirName;
+        Object.entries(this.arrowBtns).forEach(([n, b]) => {
+            b.highlight.fillAlpha = n === dirName ? 0.25 : 0;
+        });
+
+        // Ghost sprite — pick character based on direction
+        this.destroyGhost();
+        const charName = this.pickCharForDir(dirName);
+        const spr = CHAR_SPRITES[charName];
+        this.ghostSprite = this.add.image(0, 0, spr.idle)
+            .setScale(0.16).setAlpha(0.45).setDepth(30).setVisible(false);
+        if (ARROW_DEFS[dirName].flip) this.ghostSprite.setFlipX(true);
+    }
+
+    pickCharForDir(dirName) {
+        return ARROW_DEFS[dirName].char;
+    }
+
+    destroyGhost() {
+        if (this.ghostSprite) {
+            this.ghostSprite.destroy();
+            this.ghostSprite = null;
+        }
+    }
+
+    // ----------------------------------------------------------
+    // Placement input
+    // ----------------------------------------------------------
+    setupPlacementInput() {
+        // Mouse move — update ghost position
+        this.input.on('pointermove', (pointer) => {
+            if (this.phase !== 'placement' || !this.ghostSprite) return;
+            const gx = pointer.x, gy = pointer.y;
+
+            // Only show inside map area
+            if (gx < MAP_OX || gx > MAP_OX + MAP_W || gy < MAP_OY || gy > MAP_OY + MAP_H) {
+                this.ghostSprite.setVisible(false);
+                return;
+            }
+
+            // Snap to TMX grid
+            const snapped = this.snapToGrid(gx, gy);
+            // Hide ghost on blocked tiles and TW start tile
+            const blocked = this.blockedGrid[snapped.row] && this.blockedGrid[snapped.row][snapped.col];
+            const twT = gameToTmx(this.twStartX, this.twStartY);
+            this.ghostSprite.setPosition(snapped.x, snapped.y).setVisible(!blocked);
+        });
+
+        // Left click — place character
+        this.input.on('pointerdown', (pointer) => {
+            if (this.phase !== 'placement') return;
+            if (pointer.rightButtonDown()) return;
+            if (pointer.x < MAP_OX || pointer.x > MAP_OX + MAP_W ||
+                pointer.y < MAP_OY || pointer.y > MAP_OY + MAP_H) return;
+            if (!this.selectedDir) return;
+            if (this.dirStock[this.selectedDir] <= 0) return;
+
+            const snapped = this.snapToGrid(pointer.x, pointer.y);
+
+            // Check if tile is blocked (wall), is TW start, or already occupied
+            if (this.blockedGrid[snapped.row] && this.blockedGrid[snapped.row][snapped.col]) return;
+            // Can't place on TW start tile
+            const occupied = this.placedChars.some(pc =>
+                Math.abs(pc.gx - snapped.x) < 10 && Math.abs(pc.gy - snapped.y) < 10
+            );
+            if (occupied) return;
+
+            this.placeArrow(this.selectedDir, snapped.x, snapped.y, snapped.col, snapped.row);
+        });
+
+        // Right click — remove character
+        this.input.on('pointerdown', (pointer) => {
+            if (this.phase !== 'placement') return;
+            if (!pointer.rightButtonDown()) return;
+            if (pointer.x < MAP_OX || pointer.x > MAP_OX + MAP_W ||
+                pointer.y < MAP_OY || pointer.y > MAP_OY + MAP_H) return;
+
+            // Find closest placed char
+            let closest = -1, closestDist = 40;
+            this.placedChars.forEach((pc, i) => {
+                const d = Phaser.Math.Distance.Between(pointer.x, pointer.y, pc.gx, pc.gy);
+                if (d < closestDist) { closestDist = d; closest = i; }
+            });
+
+            if (closest >= 0) {
+                this.removeCharacter(closest);
+            }
+        });
+
+        // Prevent context menu
+        this.game.canvas.addEventListener('contextmenu', e => e.preventDefault());
+
+        // ESC — pause menu
+        this.input.keyboard.on('keydown-ESC', () => this.togglePauseMenu());
+        this.input.keyboard.addCapture(['ESC']);
+    }
+
+    togglePauseMenu() {
+        if (this._pauseOpen) {
+            this.closePauseMenu();
+            return;
+        }
+        this._pauseOpen = true;
+
+        const overlay = this.add.rectangle(GW / 2, GH / 2, GW, GH, 0x000000, 0.6).setDepth(200);
+        const title = this.add.text(GW / 2, GH / 2 - 60, 'PAUSED', {
+            fontSize: '40px', fontFamily: 'Georgia, serif', color: '#DEB887',
+            stroke: '#000', strokeThickness: 4,
+        }).setOrigin(0.5).setDepth(201);
+
+        const resume = this.add.text(GW / 2, GH / 2 + 10, '[ Resume ]', {
+            fontSize: '24px', fontFamily: 'Georgia, serif', color: '#FFD700',
+            stroke: '#000', strokeThickness: 2,
+        }).setOrigin(0.5).setDepth(201).setInteractive({ cursor: 'pointer' });
+        resume.on('pointerdown', () => this.closePauseMenu());
+
+        const menu = this.add.text(GW / 2, GH / 2 + 60, '[ Main Menu ]', {
+            fontSize: '22px', fontFamily: 'Georgia, serif', color: '#888',
+            stroke: '#000', strokeThickness: 2,
+        }).setOrigin(0.5).setDepth(201).setInteractive({ cursor: 'pointer' });
+        menu.on('pointerdown', () => {
+            this.closePauseMenu();
+            this.scene.start('Menu');
+        });
+
+        this._pauseElements = [overlay, title, resume, menu];
+    }
+
+    closePauseMenu() {
+        if (this._pauseElements) {
+            this._pauseElements.forEach(e => e.destroy());
+            this._pauseElements = null;
+        }
+        this._pauseOpen = false;
+    }
+
+    snapToGrid(px, py) {
+        // Find the nearest tile center
+        let bestCol = 0, bestRow = 0, bestDist = Infinity;
+        for (let r = 0; r < TMX_ROWS; r++) {
+            for (let c = 0; c < TMX_COLS; c++) {
+                const p = this.tilePos(c, r);
+                const d = (px - p.x) * (px - p.x) + (py - p.y) * (py - p.y);
+                if (d < bestDist) {
+                    bestDist = d;
+                    bestCol = c;
+                    bestRow = r;
+                }
+            }
+        }
+        const pos = this.tilePos(bestCol, bestRow);
+        return { x: pos.x, y: pos.y, col: bestCol, row: bestRow };
+    }
+
+    placeArrow(dirName, gx, gy, col, row) {
+        const aDef = ARROW_DEFS[dirName];
+        const charName = this.pickCharForDir(dirName);
+        const spr = CHAR_SPRITES[charName];
+
+        // Idle sprite
+        const idleSprite = this.add.image(gx, gy, spr.idle)
+            .setScale(0.16).setDepth(10);
+        if (aDef.flip) idleSprite.setFlipX(true);
+
+        // Punch sprite (hidden, shown during GO)
+        let punchSprite = null;
+        if (this.spritesheetsReady) {
+            punchSprite = this.add.sprite(gx, gy, spr.punch, 0)
+                .setScale(0.16).setDepth(10).setVisible(false);
+            if (aDef.flip) punchSprite.setFlipX(true);
+        }
+
+        // Direction arrow symbol below character
+        const arrow = this.add.text(gx, gy + 35, aDef.symbol, {
+            fontSize: '14px', color: aDef.color,
+            stroke: '#000', strokeThickness: 2,
+        }).setOrigin(0.5).setDepth(10);
+
+        const charObj = {
+            dirName, charName, twDir: aDef.twDir,
+            sprite: idleSprite, idleSprite, punchSprite, arrow, gx, gy,
+            col, row,
+        };
+
+        this.placedChars.push(charObj);
+
+        // Update stock for this direction
+        this.dirStock[dirName]--;
+        if (this.arrowBtns[dirName]) {
+            this.arrowBtns[dirName].stockTxt.setText('x' + this.dirStock[dirName]);
+            if (this.dirStock[dirName] <= 0) {
+                this.arrowBtns[dirName].btn.setAlpha(0.3);
+                if (this.selectedDir === dirName) {
+                    this.selectedDir = null;
+                    this.destroyGhost();
+                    this.arrowBtns[dirName].highlight.fillAlpha = 0;
+                }
+            }
+        }
+    }
+
+    removeCharacter(index) {
+        const pc = this.placedChars[index];
+        pc.idleSprite.destroy();
+        if (pc.punchSprite) pc.punchSprite.destroy();
+        pc.arrow.destroy();
+        this.placedChars.splice(index, 1);
+
+        // Restore stock for this direction
+        this.dirStock[pc.dirName]++;
+        if (this.arrowBtns[pc.dirName]) {
+            this.arrowBtns[pc.dirName].stockTxt.setText('x' + this.dirStock[pc.dirName]);
+            this.arrowBtns[pc.dirName].btn.setAlpha(1);
+        }
+    }
+
+    clearPlacement() {
+        if (this.phase !== 'placement') return;
+        while (this.placedChars.length > 0) {
+            this.removeCharacter(0);
+        }
+        this.selectedDir = null;
+        this.destroyGhost();
+        Object.values(this.arrowBtns).forEach(b => b.highlight.fillAlpha = 0);
+    }
+
+    // ----------------------------------------------------------
+    // Simulation
+    // ----------------------------------------------------------
+    startSimulation() {
+        if (this.phase !== 'placement') return;
+        this.phase = 'simulation';
+
+        // Hide placement UI elements
+        this.destroyGhost();
+        this.selectedDir = null;
+        Object.values(this.arrowBtns).forEach(b => {
+            b.highlight.fillAlpha = 0;
+            b.btn.disableInteractive();
+        });
+        this.goBtn.setVisible(false);
+        this.clearBtn.setVisible(false);
+        this.resetBtn.setVisible(true);
+        this.infoText.setText('Simulation running...');
+
+        // Build character grid: charGrid[row][col] = twDir (0-3) or -99 for empty
+        this.charGrid = [];
+        for (let r = 0; r < TMX_ROWS; r++) {
+            this.charGrid[r] = [];
+            for (let c = 0; c < TMX_COLS; c++) {
+                this.charGrid[r][c] = -99;
+            }
+        }
+        this.placedChars.forEach(pc => {
+            this.charGrid[pc.row][pc.col] = pc.twDir;
+            // Stay in idle — punch triggered on TW contact
+        });
+
+        // Reset tumbleweed to start tile
+        this._twCol = this.startCol;
+        this._twRow = this.startRow;
+        const startPos = this.tilePos(this._twCol, this._twRow);
+        this.tw.setPosition(startPos.x, startPos.y);
+        this.twShadow.setPosition(startPos.x, startPos.y + 14);
+        this._twDir = -1; // idle until a character or wall gives direction
+        this._twMoving = false;
+        this.won = false;
+
+        // Hide placement idle sprites, create animated sheriffs
+        if (this.sherifIdleSprites) {
+            this.sherifIdleSprites.forEach(s => s.setVisible(false));
+        }
+        this.sheriffs = [];
+        if (this.sherifDefs) {
+            this.sherifDefs.forEach(def => {
+                const pos = this.tilePos(def.col, def.row);
+                const cn = def.charName;
+                // Run sprite (animated while moving)
+                const run = this.add.sprite(pos.x, pos.y, cn + '_run', 0)
+                    .setScale(0.16).setDepth(10);
+                run.play(cn + '_run_anim');
+                // Run+punch sprite (when destroying a placed char)
+                const runPunch = this.add.sprite(pos.x, pos.y, cn + '_run_poing', 0)
+                    .setScale(0.16).setDepth(10).setVisible(false);
+                runPunch.on('animationcomplete', () => {
+                    runPunch.setVisible(false);
+                    run.setVisible(true);
+                });
+
+                this.sheriffs.push({
+                    col: def.col, row: def.row,
+                    dir: 0, moving: false,
+                    nextCol: 0, nextRow: 0,
+                    run, runPunch, charName: cn,
+                });
+            });
+        }
+    }
+
+    resetToPlacement() {
+        this.phase = 'placement';
+
+        // Reset tumbleweed to start tile
+        const rstPos = this.tilePos(this.startCol, this.startRow);
+        this.tw.setPosition(rstPos.x, rstPos.y);
+        this.twShadow.setPosition(rstPos.x, rstPos.y + 14);
+        this._twMoving = false;
+        this._twDir = undefined;
+        this.tw.setScale(1.1).setAlpha(1); // reset from win shrink
+
+        // Remove sheriffs and show idle sprites again
+        if (this.sheriffs) {
+            this.sheriffs.forEach(sh => {
+                sh.run.destroy();
+                sh.runPunch.destroy();
+            });
+            this.sheriffs = [];
+        }
+        if (this.sherifIdleSprites) {
+            this.sherifIdleSprites.forEach(s => s.setVisible(true));
+        }
+
+        // Remove all placed characters
+        this.placedChars.forEach(pc => {
+            pc.idleSprite.destroy();
+            if (pc.punchSprite) pc.punchSprite.destroy();
+            pc.arrow.destroy();
+        });
+        this.placedChars = [];
+
+        // Reset direction stocks
+        this.dirStock = { ...this.tmxDirStock };
+        Object.entries(this.arrowBtns).forEach(([dirName, b]) => {
+            b.stockTxt.setText('x' + this.dirStock[dirName]);
+            b.btn.setAlpha(1);
+            b.btn.setInteractive({ cursor: 'pointer' });
+            b.highlight.fillAlpha = 0;
+        });
+
+        // Show placement UI
+        this.goBtn.setVisible(true);
+        this.clearBtn.setVisible(true);
+        this.resetBtn.setVisible(false);
+        this.infoText.setText('Pick a character and place them on the map');
+
+        // Remove win/fail overlays
+        if (this.overlayGroup) {
+            this.overlayGroup.forEach(o => o.destroy());
+            this.overlayGroup = [];
+        }
+    }
+
+    // ----------------------------------------------------------
+    // Update
+    // ----------------------------------------------------------
+    update(time, delta) {
+        const dt2 = delta / 1000;
+
+        // Always rotate TW gently (even during placement)
+        if (this.tw && this.phase === 'placement') {
+            this.tw.rotation += 2.4 * dt2;
+        }
+
+        if (this.phase !== 'simulation' || !this.tw || this.won) return;
+
+        const dt = delta / 1000;
+        const TW_SPEED = 300;
+        // 0=right, 1=down, 2=left, 3=up
+        const DX = [1, 0, -1, 0];
+        const DY = [0, 1, 0, -1];
+
+        const isBlocked = (c, r) => {
+            return c < 0 || c >= TMX_COLS || r < 0 || r >= TMX_ROWS || this.blockedGrid[r][c];
+        };
+
+        // --- Animate movement toward target tile ---
+        if (this._twMoving) {
+            const target = this.tilePos(this._twNextCol, this._twNextRow);
+            const dx = target.x - this.tw.x;
+            const dy = target.y - this.tw.y;
+            const dist = Math.sqrt(dx * dx + dy * dy);
+            const step = TW_SPEED * dt;
+
+            if (step >= dist) {
+                // Arrived at next tile
+                this._twCol = this._twNextCol;
+                this._twRow = this._twNextRow;
+                const p = this.tilePos(this._twCol, this._twRow);
+                this.tw.x = p.x;
+                this.tw.y = p.y;
+                this._twMoving = false;
+            } else {
+                this.tw.x += (dx / dist) * step;
+                this.tw.y += (dy / dist) * step;
+            }
+
+            const rotSign = (this._twDir === 2 || this._twDir === 3) ? -1 : 1;
+            this.tw.rotation += rotSign * 14 * dt;
+        }
+
+        // --- TW is on a tile, decide next move ---
+        if (!this._twMoving) {
+            const col = this._twCol;
+            const row = this._twRow;
+
+            // Win check: is this tile an exit tile?
+            if (this.exitTiles && this.exitTiles.has(row + ',' + col)) {
+                this._twDir = -1;
+                this.winGame();
+                return;
+            }
+
+            // Hay check: is this tile a hazard? → lose
+            if (this.hayTiles && this.hayTiles.has(row + ',' + col)) {
+                this._twDir = -1;
+                this.failGame('hay');
+                return;
+            }
+
+            // Teleporter check: warp to destination, skip to next frame
+            const tpKey = row + ',' + col;
+            if (this.teleporters && this.teleporters[tpKey] && this._lastTp !== tpKey) {
+                const dest = this.teleporters[tpKey];
+                this._twCol = dest.destCol;
+                this._twRow = dest.destRow;
+                const p = this.tilePos(this._twCol, this._twRow);
+                this.tw.x = p.x;
+                this.tw.y = p.y;
+                // Remember exit teleporter to avoid re-triggering it
+                this._lastTp = dest.destRow + ',' + dest.destCol;
+                return;
+            }
+            // Clear teleporter lock once TW moves away
+            if (this._lastTp && this._lastTp !== row + ',' + col) {
+                this._lastTp = null;
+            }
+
+            // Character on this tile? → set direction + trigger punch anim
+            if (this.charGrid[row][col] !== -99) {
+                this._twDir = this.charGrid[row][col];
+                this.showImpact(this.tw.x, this.tw.y);
+                playSfx(this, 'sfx_punch');
+                this.cameras.main.shake(80, 0.005);
+                // Find the placed char and trigger punch
+                const pc = this.placedChars.find(p => p.col === col && p.row === row);
+                if (pc && pc.punchSprite) {
+                    pc.idleSprite.setVisible(false);
+                    pc.punchSprite.setVisible(true);
+                    pc.punchSprite.play(CHAR_SPRITES[pc.charName].punch + '_anim');
+                    pc.punchSprite.once('animationcomplete', () => {
+                        pc.punchSprite.setVisible(false);
+                        pc.idleSprite.setVisible(true);
+                    });
+                }
+            }
+
+            // Try to advance: current dir first, then clockwise
+            if (this._twDir >= 0) {
+                let moved = false;
+                for (let i = 0; i < 4; i++) {
+                    const tryDir = (this._twDir + i) % 4;
+                    const nc = col + DX[tryDir];
+                    const nr = row + DY[tryDir];
+                    if (!isBlocked(nc, nr)) {
+                        this._twDir = tryDir;
+                        this._twNextCol = nc;
+                        this._twNextRow = nr;
+                        this._twMoving = true;
+                        moved = true;
+                        break;
+                    }
+                }
+                if (!moved) this._twDir = -1;
+            }
+        }
+
+        // Idle rotation when stuck
+        if (this._twDir === -1 && !this.won) {
+            this.tw.rotation += 2.4 * dt;
+        }
+
+        // Sync shadow
+        this.twShadow.x = this.tw.x;
+        this.twShadow.y = this.tw.y + 14;
+
+        // --- Sheriff movement (same logic as TW) ---
+        const SHERIFF_SPEED = TW_SPEED;
+        if (this.sheriffs) {
+            for (const sh of this.sheriffs) {
+                // Animate movement
+                if (sh.moving) {
+                    const target = this.tilePos(sh.nextCol, sh.nextRow);
+                    const sdx = target.x - sh.run.x;
+                    const sdy = target.y - sh.run.y;
+                    const sdist = Math.sqrt(sdx * sdx + sdy * sdy);
+                    const sstep = SHERIFF_SPEED * dt;
+
+                    if (sstep >= sdist) {
+                        sh.col = sh.nextCol;
+                        sh.row = sh.nextRow;
+                        const p = this.tilePos(sh.col, sh.row);
+                        sh.run.setPosition(p.x, p.y);
+                        sh.runPunch.setPosition(p.x, p.y);
+                        sh.moving = false;
+                    } else {
+                        sh.run.x += (sdx / sdist) * sstep;
+                        sh.run.y += (sdy / sdist) * sstep;
+                        sh.runPunch.x = sh.run.x;
+                        sh.runPunch.y = sh.run.y;
+                    }
+                }
+
+                // Sheriff arrived on a tile — check for placed characters, then move
+                if (!sh.moving) {
+                    // Check if there's a placed character on this tile → destroy it
+                    if (this.charGrid[sh.row][sh.col] !== -99) {
+                        this.charGrid[sh.row][sh.col] = -99;
+                        // Find and destroy the placed char sprite
+                        const idx = this.placedChars.findIndex(pc => pc.col === sh.col && pc.row === sh.row);
+                        if (idx >= 0) {
+                            const pc = this.placedChars[idx];
+                            pc.idleSprite.destroy();
+                            if (pc.punchSprite) pc.punchSprite.destroy();
+                            pc.arrow.destroy();
+                            this.placedChars.splice(idx, 1);
+                            // Sheriff punch animation
+                            sh.run.setVisible(false);
+                            sh.runPunch.setVisible(true);
+                            sh.runPunch.play(sh.charName + '_run_poing_anim');
+                            this.showImpact(sh.run.x, sh.run.y);
+                            playSfx(this, 'sfx_sheriff');
+                        }
+                    }
+
+                    // Move to next tile (same clockwise deflection as TW)
+                    let moved = false;
+                    for (let i = 0; i < 4; i++) {
+                        const tryDir = (sh.dir + i) % 4;
+                        const nc = sh.col + DX[tryDir];
+                        const nr = sh.row + DY[tryDir];
+                        if (!isBlocked(nc, nr)) {
+                            sh.dir = tryDir;
+                            sh.nextCol = nc;
+                            sh.nextRow = nr;
+                            sh.moving = true;
+                            moved = true;
+                            // Flip sprite based on horizontal direction
+                            const flipX = tryDir === 2; // left
+                            sh.run.setFlipX(flipX);
+                            sh.runPunch.setFlipX(flipX);
+                            break;
+                        }
+                    }
+                    if (!moved) sh.dir = -1; // stuck
+                }
+            }
+        }
+
+        // Fail check
+        if (this._twDir === -1 && !this.won) {
+            if (!this._stuckTimer) this._stuckTimer = time;
+            if (time - this._stuckTimer > 1500) { this.failGame(); }
+        } else {
+            this._stuckTimer = null;
+        }
+    }
+
+    // ----------------------------------------------------------
+    // Impact effect
+    // ----------------------------------------------------------
+    showImpact(x, y) {
+        for (let i = 0; i < 6; i++) {
+            const angle = (i / 6) * Math.PI * 2;
+            const star = this.add.circle(x, y, 3, 0xFFDD44, 1).setDepth(20);
+            this.tweens.add({
+                targets: star,
+                x: x + Math.cos(angle) * 30,
+                y: y + Math.sin(angle) * 25,
+                alpha: 0, scale: 0.2, duration: 250,
+                onComplete: () => star.destroy(),
+            });
+        }
+    }
+
+    // ----------------------------------------------------------
+    // Dialogue bubble
+    // ----------------------------------------------------------
+    showDialogue(text, callback) {
+        if (!text) { if (callback) callback(); return; }
+        playSfx(this, 'sfx_dialogue');
+        this._dialogueOpen = true;
+
+        // Hide game UI bar
+        if (this.uiBg) this.uiBg.setVisible(false);
+        Object.values(this.arrowBtns).forEach(b => {
+            b.btn.setVisible(false);
+            b.stockTxt.setVisible(false);
+            b.highlight.setVisible(false);
+        });
+        if (this.goBtn) this.goBtn.setVisible(false);
+        if (this.clearBtn) this.clearBtn.setVisible(false);
+        if (this.infoText) this.infoText.setVisible(false);
+        if (this.levelLabel) this.levelLabel.setVisible(false);
+
+        // Dialogue box at bottom of screen
+        const boxH = 120;
+        const boxY = GH - boxH / 2;
+        const bubble = this.add.graphics().setDepth(90);
+        bubble.fillStyle(0x1a0e05, 0.88);
+        bubble.fillRoundedRect(20, GH - boxH - 10, GW - 40, boxH, 10);
+        bubble.lineStyle(2, 0xC4A060, 0.6);
+        bubble.strokeRoundedRect(20, GH - boxH - 10, GW - 40, boxH, 10);
+
+        // Text that appears letter by letter
+        const txt = this.add.text(50, GH - boxH + 5, '', {
+            fontSize: '20px', fontFamily: 'Georgia, serif', color: '#F0E6D0',
+            wordWrap: { width: GW - 120 }, lineSpacing: 6,
+        }).setDepth(91);
+
+        // Typewriter effect
+        let charIndex = 0;
+        const typeTimer = this.time.addEvent({
+            delay: 35,
+            repeat: text.length - 1,
+            callback: () => {
+                charIndex++;
+                txt.setText(text.substring(0, charIndex));
+            },
+        });
+
+        // "Cool" dismiss link (hidden until text is done or clicked to skip)
+        const dismissWords = [
+            'Cool', 'Whatever', 'Sure...', 'Let\'s have fun',
+            'Here we go', 'Bring it on', 'Yeah right', 'OK then',
+            'Fine by me', 'As if I care',
+        ];
+        const dismissWord = dismissWords[Math.floor(Math.random() * dismissWords.length)];
+        const coolBtn = this.add.text(GW - 70, GH - 30, dismissWord, {
+            fontSize: '16px', fontFamily: 'Georgia, serif', color: '#C4A060',
+            fontStyle: 'italic',
+        }).setOrigin(0.5).setDepth(91).setAlpha(0).setInteractive({ cursor: 'pointer' });
+
+        // Show "Cool" after text finishes or after a delay
+        const showCool = () => {
+            this.tweens.add({ targets: coolBtn, alpha: 1, duration: 300 });
+            // Gentle pulse
+            this.tweens.add({
+                targets: coolBtn, scale: 1.1, duration: 600,
+                yoyo: true, repeat: -1, ease: 'Sine.easeInOut',
+            });
+        };
+
+        // Click anywhere to skip typewriter, then show Cool
+        const skipType = () => {
+            if (charIndex < text.length) {
+                typeTimer.remove();
+                charIndex = text.length;
+                txt.setText(text);
+                showCool();
+            }
+        };
+
+        this.time.delayedCall(text.length * 35 + 100, showCool);
+        this.input.once('pointerdown', skipType);
+
+        // Dismiss
+        const dismiss = () => {
+            playSfx(this, 'sfx_menu');
+            coolBtn.off('pointerdown', dismiss);
+            this._dialogueOpen = false;
+            this.tweens.add({
+                targets: [bubble, txt, coolBtn], alpha: 0, duration: 200,
+                onComplete: () => {
+                    bubble.destroy(); txt.destroy(); coolBtn.destroy();
+                    // Show game UI bar
+                    if (this.uiBg) this.uiBg.setVisible(true);
+                    Object.values(this.arrowBtns).forEach(b => {
+                        b.btn.setVisible(true);
+                        b.stockTxt.setVisible(true);
+                    });
+                    if (this.goBtn) this.goBtn.setVisible(true);
+                    if (this.clearBtn) this.clearBtn.setVisible(true);
+                    if (this.infoText) this.infoText.setVisible(true);
+                    if (this.levelLabel) this.levelLabel.setVisible(true);
+                    if (callback) callback();
+                },
+            });
+        };
+        coolBtn.on('pointerdown', dismiss);
+        this.input.keyboard.once('keydown-ENTER', dismiss);
+        this.input.keyboard.once('keydown-SPACE', dismiss);
+    }
+
+    // ----------------------------------------------------------
+    // Win / Fail
+    // ----------------------------------------------------------
+    winGame() {
+        this.won = true;
+        this.overlayGroup = [];
+        playSfx(this, 'sfx_win');
+
+        // Unlock next level
+        unlockLevel(this.levelIndex + 1);
+
+        // TW shrinks and fades into the wheat field
+        this.tweens.add({
+            targets: this.tw,
+            scale: 0, alpha: 0, duration: 500, ease: 'Power2',
+            onUpdate: () => { this.tw.rotation += 0.2; },
+        });
+        this.tweens.add({
+            targets: this.twShadow,
+            scale: 0, alpha: 0, duration: 500, ease: 'Power2',
+        });
+
+        const overlay = this.add.rectangle(GW / 2, PLAY_H / 2, GW, PLAY_H, 0x000000, 0).setDepth(80);
+        this.tweens.add({ targets: overlay, fillAlpha: 0.5, duration: 600 });
+        this.overlayGroup.push(overlay);
+
+        const title = this.add.text(GW / 2, PLAY_H / 2 - 40, 'WELL DONE!', {
+            fontSize: '64px', fontFamily: 'Georgia, serif', color: '#FFD700',
+            stroke: '#000', strokeThickness: 6,
+        }).setOrigin(0.5).setDepth(100).setScale(0);
+        this.tweens.add({ targets: title, scale: 1, duration: 500, ease: 'Back.easeOut', delay: 300 });
+        this.overlayGroup.push(title);
+
+        const winPhrases = [
+            'Weeeeeeeh!',
+            'Unstoppable!',
+        ];
+        const winMsg = winPhrases[Math.floor(Math.random() * winPhrases.length)];
+        const sub = this.add.text(GW / 2, PLAY_H / 2 + 20, winMsg, {
+            fontSize: '18px', fontFamily: 'Georgia, serif', color: '#C4A672',
+            align: 'center', wordWrap: { width: 500 },
+        }).setOrigin(0.5).setDepth(100).setAlpha(0);
+        this.tweens.add({ targets: sub, alpha: 1, duration: 400, delay: 700 });
+        this.overlayGroup.push(sub);
+
+        let btnY = PLAY_H / 2 + 70;
+
+        // Next level button (if there is one)
+        if (this.levelIndex < LEVELS.length - 1) {
+            const nextBtn = this.add.text(GW / 2, btnY, '[ Next level ]', {
+                fontSize: '26px', fontFamily: 'Georgia, serif', color: '#FFD700',
+                stroke: '#000', strokeThickness: 3,
+            }).setOrigin(0.5).setDepth(100).setAlpha(0).setInteractive({ cursor: 'pointer' });
+            this.tweens.add({ targets: nextBtn, alpha: 1, duration: 400, delay: 1000 });
+            const nextLv = LEVELS[this.levelIndex + 1];
+            nextBtn.on('pointerdown', () => {
+                playSfx(this, 'sfx_menu');
+                this.scene.start('Game', { levelId: nextLv.id, levelIndex: this.levelIndex + 1 });
+            });
+            this.overlayGroup.push(nextBtn);
+            btnY += 40;
+        }
+
+        const btn = this.add.text(GW / 2, btnY, '[ Retry ]', {
+            fontSize: '20px', fontFamily: 'Georgia, serif', color: '#aaa',
+            stroke: '#000', strokeThickness: 2,
+        }).setOrigin(0.5).setDepth(100).setAlpha(0).setInteractive({ cursor: 'pointer' });
+        this.tweens.add({ targets: btn, alpha: 1, duration: 400, delay: 1100 });
+        btn.on('pointerdown', () => this.resetToPlacement());
+        this.overlayGroup.push(btn);
+
+        const menuBtn = this.add.text(GW / 2, btnY + 35, '[ Menu ]', {
+            fontSize: '18px', fontFamily: 'Georgia, serif', color: '#666',
+            stroke: '#000', strokeThickness: 2,
+        }).setOrigin(0.5).setDepth(100).setAlpha(0).setInteractive({ cursor: 'pointer' });
+        this.tweens.add({ targets: menuBtn, alpha: 1, duration: 400, delay: 1200 });
+        menuBtn.on('pointerdown', () => this.scene.start('Menu'));
+        this.overlayGroup.push(menuBtn);
+
+        this.infoText.setText('Victory!');
+    }
+
+    failGame(reason) {
+        this.won = true;
+        this.overlayGroup = [];
+        playSfx(this, 'sfx_lose');
+
+        const overlay = this.add.rectangle(GW / 2, PLAY_H / 2, GW, PLAY_H, 0x000000, 0).setDepth(80);
+        this.tweens.add({ targets: overlay, fillAlpha: 0.4, duration: 400 });
+        this.overlayGroup.push(overlay);
+
+        let failMsg;
+        if (reason === 'hay') {
+            const hayPhrases = [
+                'Let me out!',
+                'Help! Stuck in the hay!',
+                'Not the hay... anything but the hay!',
+            ];
+            failMsg = hayPhrases[Math.floor(Math.random() * hayPhrases.length)];
+        } else {
+            const stuckPhrases = [
+                'The Tumbleweed is stuck...',
+                'Even invincible, it can\'t move on its own!',
+                'The desert wind has stopped blowing...',
+                'This bush needs a helping hand!',
+                'Stuck! Time to rethink the strategy.',
+                'The Tumbleweed is taking a nap...',
+            ];
+            failMsg = stuckPhrases[Math.floor(Math.random() * stuckPhrases.length)];
+        }
+        const title = this.add.text(GW / 2, PLAY_H / 2 - 20, failMsg, {
+            fontSize: '24px', fontFamily: 'Georgia, serif', color: '#CC6644',
+            stroke: '#000', strokeThickness: 4, align: 'center',
+        }).setOrigin(0.5).setDepth(100).setAlpha(0);
+        this.tweens.add({ targets: title, alpha: 1, duration: 400 });
+        this.overlayGroup.push(title);
+
+        const btn = this.add.text(GW / 2, PLAY_H / 2 + 40, '[ Retry ]', {
+            fontSize: '24px', fontFamily: 'Georgia, serif', color: '#FFD700',
+            stroke: '#000', strokeThickness: 3,
+        }).setOrigin(0.5).setDepth(100).setAlpha(0).setInteractive({ cursor: 'pointer' });
+        this.tweens.add({ targets: btn, alpha: 1, duration: 400, delay: 400 });
+        btn.on('pointerdown', () => this.resetToPlacement());
+        this.overlayGroup.push(btn);
+
+        this.infoText.setText('Tumbleweed stuck! Try a different placement.');
+    }
+}
+
+// ============================================================
+// PHASER CONFIG
+// ============================================================
+const config = {
+    type: Phaser.AUTO,
+    width: GW,
+    height: GH,
+    backgroundColor: '#c9a04b',
+    scene: [BootScene, MenuScene, LevelSelectScene, GameScene],
+    scale: {
+        mode: Phaser.Scale.FIT,
+        autoCenter: Phaser.Scale.CENTER_BOTH,
+        parent: document.body,
+    },
+};
+
+new Phaser.Game(config);
+</script>
+</body>
+</html>

@@ -1,0 +1,177 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<map version="1.10" tiledversion="1.11.2" orientation="orthogonal" renderorder="right-down" width="16" height="9" tilewidth="191" tileheight="210" infinite="0" nextlayerid="8" nextobjectid="168">
+ <properties>
+  <property name="dialogue_start" value="Honestly? I don't even remember what it feels like to stop."/>
+  <property name="stock_down" type="int" value="0"/>
+  <property name="stock_left" type="int" value="1"/>
+  <property name="stock_right" type="int" value="1"/>
+  <property name="stock_up" type="int" value="1"/>
+ </properties>
+ <tileset firstgid="1" name="objet6" tilewidth="539" tileheight="348" tilecount="1" columns="0">
+  <grid orientation="orthogonal" width="1" height="1"/>
+  <tile id="0">
+   <image source="decors/objet6.png" width="539" height="348"/>
+  </tile>
+ </tileset>
+ <tileset firstgid="2" name="objet7" tilewidth="158" tileheight="308" tilecount="1" columns="0">
+  <grid orientation="orthogonal" width="1" height="1"/>
+  <tile id="0">
+   <image source="decors/objet7.png" width="158" height="308"/>
+  </tile>
+ </tileset>
+ <tileset firstgid="3" name="objet1" tilewidth="211" tileheight="566" tilecount="1" columns="0">
+  <grid orientation="orthogonal" width="1" height="1"/>
+  <tile id="0">
+   <image source="decors/objet1.png" width="211" height="566"/>
+  </tile>
+ </tileset>
+ <tileset firstgid="4" name="objet2" tilewidth="652" tileheight="265" tilecount="1" columns="0">
+  <grid orientation="orthogonal" width="1" height="1"/>
+  <tile id="0">
+   <image source="decors/objet2.png" width="652" height="265"/>
+  </tile>
+ </tileset>
+ <tileset firstgid="5" name="objet3" tilewidth="520" tileheight="1031" tilecount="1" columns="0">
+  <grid orientation="orthogonal" width="1" height="1"/>
+  <tile id="0">
+   <image source="decors/objet3.png" width="520" height="1031"/>
+  </tile>
+ </tileset>
+ <tileset firstgid="6" name="objet4" tilewidth="669" tileheight="411" tilecount="1" columns="0">
+  <grid orientation="orthogonal" width="1" height="1"/>
+  <tile id="0">
+   <image source="decors/objet4.png" width="669" height="411"/>
+  </tile>
+ </tileset>
+ <tileset firstgid="7" name="objet5" tilewidth="861" tileheight="716" tilecount="1" columns="0">
+  <grid orientation="orthogonal" width="1" height="1"/>
+  <tile id="0">
+   <image source="decors/objet5.png" width="861" height="716"/>
+  </tile>
+ </tileset>
+ <tileset firstgid="8" name="objet8" tilewidth="283" tileheight="191" tilecount="1" columns="0">
+  <grid orientation="orthogonal" width="1" height="1"/>
+  <tile id="0">
+   <image source="decors/objet8.png" width="283" height="191"/>
+  </tile>
+ </tileset>
+ <tileset firstgid="9" name="objet9" tilewidth="1110" tileheight="635" tilecount="1" columns="0">
+  <grid orientation="orthogonal" width="1" height="1"/>
+  <tile id="0">
+   <image source="decors/objet9.png" width="1110" height="635"/>
+  </tile>
+ </tileset>
+ <layer id="1" name="Decor" width="16" height="9">
+  <data encoding="csv">
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+</data>
+ </layer>
+ <objectgroup draworder="index" id="3" name="Contour">
+  <object id="86" gid="4" x="2230" y="1885" width="748" height="265"/>
+  <object id="21" gid="4" x="1690" y="315" width="652" height="265"/>
+  <object id="20" gid="4" x="1130" y="315" width="652" height="265"/>
+  <object id="19" gid="4" x="570" y="315" width="652" height="265"/>
+  <object id="18" gid="4" x="10" y="315" width="652" height="265"/>
+  <object id="70" gid="3" x="2775" y="619" width="211" height="566"/>
+  <object id="69" gid="3" x="2775" y="965" width="211" height="566"/>
+  <object id="68" gid="3" x="2775" y="1315" width="211" height="566"/>
+  <object id="67" gid="3" x="2775" y="1821" width="211" height="722"/>
+  <object id="118" gid="1" x="2511.49" y="1709.59" width="371" height="239.532"/>
+  <object id="129" gid="1" x="2514.52" y="1497.46" width="371" height="239.532"/>
+  <object id="130" gid="1" x="2511.49" y="1288.37" width="371" height="239.532"/>
+  <object id="131" gid="1" x="2514.52" y="1076.25" width="371" height="239.532"/>
+  <object id="132" gid="1" x="2508.46" y="870.192" width="371" height="239.532"/>
+  <object id="133" gid="1" x="2511.49" y="652.01" width="371" height="239.532"/>
+  <object id="119" gid="1" x="2317.49" y="1711.59" width="371" height="239.532"/>
+  <object id="120" gid="1" x="2121.49" y="1709.59" width="371" height="239.532"/>
+  <object id="121" gid="1" x="1935.49" y="1703.59" width="371" height="239.532"/>
+  <object id="122" gid="1" x="1743.49" y="1711.59" width="371" height="239.532"/>
+  <object id="123" gid="1" x="1553.49" y="1705.59" width="371" height="239.532"/>
+  <object id="124" gid="1" x="1351.49" y="1705.59" width="371" height="239.532"/>
+  <object id="125" gid="1" x="1173.49" y="1707.59" width="371" height="239.532"/>
+  <object id="126" gid="1" x="977.488" y="1707.59" width="371" height="239.532"/>
+  <object id="127" gid="1" x="791.488" y="1703.59" width="371" height="239.532"/>
+  <object id="128" gid="1" x="607.488" y="1709.59" width="371" height="239.532"/>
+  <object id="117" gid="1" x="411.488" y="1693.59" width="371" height="239.532"/>
+  <object id="116" gid="1" x="215.488" y="1697.59" width="371" height="239.532"/>
+  <object id="115" gid="1" x="37.4881" y="1695.59" width="371" height="239.532"/>
+  <object id="148" gid="1" x="28.3972" y="1495.59" width="371" height="239.532"/>
+  <object id="149" gid="1" x="31.4275" y="1292.56" width="371" height="239.532"/>
+  <object id="150" gid="1" x="25.3669" y="1080.43" width="371" height="239.532"/>
+  <object id="151" gid="1" x="31.4275" y="859.222" width="371" height="239.532"/>
+  <object id="152" gid="1" x="31.4275" y="631.95" width="371" height="239.532"/>
+  <object id="22" gid="4" x="2230" y="315" width="748" height="265"/>
+  <object id="87" gid="4" x="1690" y="1885" width="652" height="265"/>
+  <object id="88" gid="4" x="1130" y="1885" width="652" height="265"/>
+  <object id="61" gid="4" x="570" y="1885" width="652" height="265"/>
+  <object id="60" gid="4" x="10" y="1885" width="652" height="265"/>
+  <object id="134" gid="1" x="2508.46" y="458.071" width="371" height="239.532"/>
+  <object id="39" gid="3" x="0" y="615" width="211" height="566"/>
+  <object id="40" gid="3" x="0" y="965" width="211" height="566"/>
+  <object id="41" gid="3" x="0" y="1315" width="211" height="566"/>
+  <object id="42" gid="3" x="0" y="1821" width="211" height="722"/>
+  <object id="135" gid="1" x="2314.52" y="448.98" width="371" height="239.532"/>
+  <object id="136" gid="1" x="2129.67" y="452.01" width="371" height="239.532"/>
+  <object id="137" gid="1" x="1941.79" y="452.01" width="371" height="239.532"/>
+  <object id="138" gid="1" x="1747.85" y="442.919" width="371" height="239.532"/>
+  <object id="139" gid="1" x="1553.91" y="448.98" width="371" height="239.532"/>
+  <object id="140" gid="1" x="1369.06" y="452.01" width="371" height="239.532"/>
+  <object id="141" gid="1" x="1178.15" y="452.01" width="371" height="239.532"/>
+  <object id="142" gid="1" x="993.306" y="458.071" width="371" height="239.532"/>
+  <object id="143" gid="1" x="796.337" y="458.071" width="371" height="239.532"/>
+  <object id="144" gid="1" x="599.367" y="455.041" width="371" height="239.532"/>
+  <object id="145" gid="1" x="408.458" y="458.071" width="371" height="239.532"/>
+  <object id="146" gid="1" x="220.579" y="455.041" width="371" height="239.532"/>
+  <object id="147" gid="1" x="29.6699" y="455.041" width="371" height="239.532"/>
+  <object id="50" x="93.9394" y="112.121" width="2771.64" height="97.5758"/>
+  <object id="51" x="93.9394" y="210.621" width="97.9091" height="1622.59"/>
+  <object id="71" x="2864" y="116" width="100" height="1744"/>
+  <object id="73" x="192" y="1680" width="2676" height="164"/>
+  <object id="158" gid="1" x="955" y="1295.36" width="411" height="265.358"/>
+  <object id="159" x="1168" y="640" width="152" height="176"/>
+  <object id="160" x="772" y="440" width="156" height="176"/>
+  <object id="161" x="584" y="860" width="164" height="180"/>
+  <object id="162" x="2116" y="1276" width="164" height="180"/>
+  <object id="163" gid="2" x="553" y="1078" width="158" height="308"/>
+  <object id="164" gid="2" x="2089" y="1482" width="158" height="308"/>
+  <object id="166" gid="8" x="703" y="604" width="283" height="191"/>
+  <object id="167" gid="2" x="1129" y="850" width="158" height="308"/>
+ </objectgroup>
+ <objectgroup id="4" name="Indicateurs">
+  <object id="54" name="depart" x="1240" y="1012">
+   <point/>
+  </object>
+  <object id="85" name="sortie" x="2013.26" y="1207.29">
+   <point/>
+  </object>
+ </objectgroup>
+ <objectgroup id="6" name="Foins">
+  <object id="96" x="1157.51" y="1054.7" width="166.318" height="186.601"/>
+  <object id="154" x="2688" y="232" width="164" height="1432"/>
+  <object id="155" x="392" y="228" width="2272" height="168"/>
+  <object id="156" x="212" y="240" width="152" height="1424"/>
+  <object id="157" x="404" y="1484" width="2260" height="176"/>
+ </objectgroup>
+ <objectgroup id="7" name="Teleporteurs"/>
+ <layer id="2" name="Decor2" width="16" height="9">
+  <data encoding="csv">
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+</data>
+ </layer>
+</map>
